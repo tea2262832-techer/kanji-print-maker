@@ -1,0 +1,1513 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>漢字プリント作成アプリ</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link href="https://fonts.googleapis.com/css2?family=Klee+One:wght@400;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --masu-width: 15mm;
+    --masu-height: 15mm;
+    --ruby-width: 5mm;
+    --col-gap: 0mm;
+    --border-color: #444;
+    --dashed-color: #a0a0a0;
+  }
+  
+  body {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+    font-family: 'Helvetica Neue', Arial, 'Hiragino Kaku Gothic ProN', 'Hiragino Sans', Meiryo, sans-serif;
+  }
+
+  /* ================= 印刷用のスタイル ================= */
+  @media print {
+    @page { 
+      size: B5 portrait;
+      margin: 0; 
+    }
+    body { background: white; margin: 0; }
+    .no-print { display: none !important; }
+    
+    #setupView { display: none !important; }
+    
+    #previewView {
+      display: block !important;
+      background: white !important;
+    }
+    
+    #previewArea {
+      padding: 0 !important;
+      gap: 0 !important;
+      background: white !important;
+      display: block !important;
+    }
+    
+    .page { 
+      box-shadow: none !important; 
+      margin: 0 !important; 
+      page-break-after: always;
+      break-after: page;
+    }
+    .page:last-child {
+      page-break-after: avoid !important;
+      break-after: avoid !important;
+    }
+    .page:only-child {
+      page-break-after: avoid !important;
+      break-after: avoid !important;
+    }
+  }
+
+  /* ================= 画面プレビュー用のスタイル ================= */
+  .page {
+    width: 182mm;
+    height: 256mm;
+    background: white;
+    flex-shrink: 0;
+    box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
+    position: relative;
+    box-sizing: border-box;
+    padding-top: 20mm;
+    padding-bottom: 15mm;
+    padding-left: 12mm;
+    padding-right: 12mm;
+    overflow: hidden;
+  }
+
+  .print-area {
+    display: flex;
+    flex-direction: row-reverse;
+    justify-content: center;
+    gap: var(--col-gap);
+    height: 100%;
+    border-left: 1.5px solid var(--border-color); /* 左端の枠線を追加 */
+  }
+
+  .masu-col {
+    display: flex;
+    flex-direction: column;
+    width: calc(var(--masu-width) + var(--ruby-width));
+    border-top: 1.5px solid var(--border-color);
+    border-right: 1.5px solid var(--border-color);
+    box-sizing: border-box;
+  }
+
+  .masu-cell {
+    display: flex;
+    flex-direction: row; /* 左が漢字、右がルビ */
+    width: 100%;
+    height: var(--masu-height);
+    border-bottom: 1.5px solid var(--border-color);
+    box-sizing: border-box;
+  }
+
+  .kanji-box {
+    width: var(--masu-width);
+    height: 100%;
+    position: relative;
+    box-sizing: border-box;
+  }
+
+  .ruby-box {
+    width: var(--ruby-width);
+    height: 100%;
+    position: relative;
+    border-left: 1px solid var(--border-color); /* 漢字とルビの間の線 */
+    box-sizing: border-box;
+  }
+
+  .kanji-box::before {
+    content: "";
+    position: absolute;
+    top: 50%; left: 0; right: 0;
+    border-top: 1px dashed var(--dashed-color);
+    z-index: 1;
+  }
+  .kanji-box::after {
+    content: "";
+    position: absolute;
+    top: 0; bottom: 0; left: 50%;
+    border-left: 1px dashed var(--dashed-color);
+    z-index: 1;
+  }
+
+  .char {
+    position: absolute;
+    top: 0; left: 0; right: 0; bottom: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: 'Klee One', serif;
+    font-size: calc(min(var(--masu-width), var(--masu-height)) * 0.75);
+    font-weight: 600;
+    color: #000;
+    z-index: 2;
+    line-height: 1;
+  }
+
+  .char.trace {
+    color: #b0b0b0;
+    font-weight: 400;
+  }
+
+  .char.tategaki {
+    /* 回転ではなく、フォントの縦書き用グリフ（文字の形）を呼び出す */
+    writing-mode: vertical-rl;
+  }
+
+  .char.small-kana {
+    /* フォントの余白を考慮し、見た目の中心が右上のマスの中央になるよう、基準位置を少し上に調整 */
+    top: 15%;
+    left: 75%;
+    bottom: auto;
+    right: auto;
+    font-size: calc(min(var(--masu-width), var(--masu-height)) * 0.6);
+    transform: translate(-50%, -50%);
+  }
+
+  .ruby-text-inner {
+    position: absolute;
+    top: 0; left: 0; right: 0; bottom: 0;
+    writing-mode: vertical-rl;
+    text-align: center;
+    font-family: 'Klee One', serif;
+    font-size: calc(var(--ruby-width) * 0.7);
+    color: #000;
+    line-height: var(--ruby-width);
+    letter-spacing: -0.5px;
+    padding-top: 2px;
+    z-index: 2;
+  }
+  
+  .page-header {
+    position: absolute;
+    top: 5mm;
+    left: 0;
+    width: 100%;
+    padding: 0 12mm;
+    display: flex;
+    justify-content: space-between;
+    box-sizing: border-box;
+    align-items: flex-end;
+  }
+  .header-content {
+    display: flex;
+    gap: 12px;
+    font-size: 16px;
+    font-family: 'Klee One', serif;
+    align-items: flex-end;
+  }
+
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-track { background: #f1f1f1; }
+  ::-webkit-scrollbar-thumb { background: #c1c1c1; border-radius: 4px; }
+  ::-webkit-scrollbar-thumb:hover { background: #a8a8a8; }
+</style>
+</head>
+<body class="bg-gray-100 h-[100dvh] overflow-hidden font-sans">
+  
+  <!-- 画面1: 設定・入力画面 -->
+  <div id="setupView" class="h-full overflow-y-auto flex flex-col items-center py-6 px-4 sm:px-8">
+    <div class="bg-white rounded-2xl shadow-xl w-full max-w-7xl flex flex-col overflow-hidden border border-gray-200 mb-8 flex-shrink-0">
+      
+      <!-- ヘッダー -->
+      <div class="p-6 bg-indigo-600 text-white text-center relative">
+        <h1 class="text-2xl sm:text-3xl font-bold tracking-wider">漢字プリント作成</h1>
+        <p class="text-indigo-200 text-sm mt-2">ルビ枠付き漢字ノート形式</p>
+      </div>
+
+      <!-- タブナビゲーション追加 -->
+      <div class="flex border-b border-gray-200 bg-gray-50 text-sm sm:text-base">
+        <button onclick="switchTab('print')" id="tabBtn-print" class="flex-1 py-3 sm:py-4 text-center font-bold text-indigo-700 border-b-2 border-indigo-600 bg-white">📝 プリント作成</button>
+        <button onclick="switchTab('stock')" id="tabBtn-stock" class="flex-1 py-3 sm:py-4 text-center font-bold text-gray-500 hover:text-indigo-600 hover:bg-gray-100 transition-colors">📦 ストック管理</button>
+      </div>
+
+      <!-- プリント作成タブ -->
+      <div id="tabContent-print" class="p-6 sm:p-8 space-y-8 block">
+        
+        <!-- 基本設定エリア -->
+        <div class="grid grid-cols-3 gap-3 md:gap-6">
+          <div class="bg-gray-50 p-4 rounded-xl border border-gray-200">
+            <label class="block font-bold text-gray-700 mb-2 text-sm">① 作成枚数</label>
+            <div class="flex items-center gap-2">
+              <input type="number" id="pageCount" min="1" max="10" value="1" class="w-full border border-gray-300 rounded-lg p-2.5 focus:ring-2 focus:ring-indigo-500 outline-none text-center bg-white shadow-sm">
+              <span class="text-sm text-gray-600 font-medium whitespace-nowrap">枚</span>
+            </div>
+          </div>
+
+          <div class="bg-gray-50 p-4 rounded-xl border border-gray-200">
+            <label class="block font-bold text-gray-700 mb-2 text-sm">② マス目の種類</label>
+            <select id="gridType" class="w-full border border-gray-300 rounded-lg p-2.5 bg-white shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer">
+              <option value="5,10" selected>５０字詰め（５列 × １０段）</option>
+              <option value="7,12">８４字詰め（７列 × １２段）</option>
+              <option value="8,13">１０４字詰め（８列 × １３段）</option>
+              <option value="8,15">１２０字詰め（８列 × １５段）</option>
+              <option value="9,17">１５３字詰め（９列 × １７段）</option>
+              <option value="10,20">２００字詰め（１０列 × ２０段）</option>
+            </select>
+          </div>
+
+          <div class="bg-gray-50 p-4 rounded-xl border border-gray-200">
+            <label class="block font-bold text-gray-700 mb-2 text-sm">③ なぞり書きの設定</label>
+            <select id="pattern" class="w-full border border-gray-300 rounded-lg p-2.5 bg-white shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer text-sm">
+              <option value="0" selected>なぞりなし</option>
+              <option value="1">1回なぞる</option>
+              <option value="2">2回なぞる</option>
+              <option value="all">すべてなぞる</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- ストックから自動作成エリア -->
+        <div class="bg-gray-50 rounded-xl border border-gray-200 p-5 sm:p-6 shadow-inner">
+          <details class="group">
+            <summary class="flex justify-between items-center font-bold cursor-pointer list-none [&::-webkit-details-marker]:hidden text-gray-800 text-lg">
+              <span>④ ストックから自動作成 <span class="text-sm font-normal text-gray-500 ml-2 hidden sm:inline">保存した言葉を使ってプリントを一気に作る</span></span>
+              <span class="transition group-open:rotate-180">
+                <svg fill="none" height="24" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" viewBox="0 0 24 24" width="24"><path d="M6 9l6 6 6-6"></path></svg>
+              </span>
+            </summary>
+            <div class="mt-4 pt-4 border-t border-gray-200 group-open:animate-fadeIn">
+              
+              <div class="bg-indigo-50 p-3 rounded-lg border border-indigo-100 mb-2">
+                <label class="block text-sm font-bold text-indigo-900 mb-2">作成に使うカテゴリを選択（複数可）</label>
+                <div class="flex flex-wrap gap-2 mb-3 text-sm" id="categoryCheckboxes">
+                  <label class="flex items-center gap-1 cursor-pointer"><input type="checkbox" class="gen-category" value="ひらがな" checked>ひらがな</label>
+                  <label class="flex items-center gap-1 cursor-pointer"><input type="checkbox" class="gen-category" value="カタカナ" checked>カタカナ</label>
+                  <label class="flex items-center gap-1 cursor-pointer"><input type="checkbox" class="gen-category" value="一年生" checked>一年生</label>
+                  <label class="flex items-center gap-1 cursor-pointer"><input type="checkbox" class="gen-category" value="二年生" checked>二年生</label>
+                  <label class="flex items-center gap-1 cursor-pointer"><input type="checkbox" class="gen-category" value="三年生" checked>三年生</label>
+                  <label class="flex items-center gap-1 cursor-pointer"><input type="checkbox" class="gen-category" value="四年生" checked>四年生</label>
+                  <label class="flex items-center gap-1 cursor-pointer"><input type="checkbox" class="gen-category" value="五年生" checked>五年生</label>
+                  <label class="flex items-center gap-1 cursor-pointer"><input type="checkbox" class="gen-category" value="六年生" checked>六年生</label>
+                </div>
+                <button onclick="generateFromStock()" class="w-full bg-green-600 hover:bg-green-700 text-white font-bold py-3 rounded-lg shadow-md transition-colors flex items-center justify-center gap-2">
+                  <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
+                    <path fill-rule="evenodd" d="M4 2a1 1 0 011 1v2.101a7.002 7.002 0 0111.601 2.566 1 1 0 11-1.885.666A5.002 5.002 0 005.999 7H9a1 1 0 010 2H4a1 1 0 01-1-1V3a1 1 0 011-1zm.008 9.057a1 1 0 011.276.61A5.002 5.002 0 0014.001 13H11a1 1 0 110-2h5a1 1 0 011 1v5a1 1 0 11-2 0v-2.101a7.002 7.002 0 01-11.601-2.566 1 1 0 01.61-1.276z" clip-rule="evenodd" />
+                  </svg>
+                  選択したカテゴリから自動作成する
+                </button>
+              </div>
+              <div id="stockMessage" class="text-sm font-bold text-red-600 text-center h-5 transition-opacity"></div>
+              <div class="text-xs text-gray-500 mt-1 text-center">※現在のマス目の「段数」に収まる言葉を抽出し、列を埋めます。</div>
+            </div>
+          </details>
+        </div>
+
+        <!-- 文字入力エリア -->
+        <div class="bg-gray-50 rounded-xl border border-gray-200 p-5 sm:p-6 shadow-inner">
+          <div class="flex justify-between items-center mb-4">
+            <label class="font-bold text-gray-800 text-lg">⑤ 練習する言葉を入力</label>
+            <button onclick="clearAllData()" class="text-sm text-red-600 hover:text-red-800 bg-red-100 hover:bg-red-200 px-4 py-2 rounded-lg transition-colors border border-red-200 font-medium">
+              すべてクリア
+            </button>
+          </div>
+          
+          <div class="bg-white text-gray-600 p-4 rounded-lg text-sm leading-relaxed mb-6 border border-gray-200 shadow-sm">
+            <span class="font-bold text-indigo-700">【使い方】</span><br>
+            ・表の行ごとに練習する「言葉」を入力してください。<br>
+            ・漢字を入力すると、右側の列に「ルビ（読み仮名）」の入力枠が自動で表示されます。<br>
+            ・<span class="text-red-600 font-bold">何も入力しなくても、白紙の漢字ノートとして作成できます。</span>
+          </div>
+
+          <!-- テーブル形式の入力エリア -->
+          <div class="overflow-x-auto bg-white rounded-lg border border-gray-300 shadow-sm">
+            <table class="w-full text-left border-collapse min-w-[600px]">
+              <thead class="bg-indigo-50 border-b border-gray-300">
+                <tr>
+                  <th class="p-3 text-sm font-bold text-indigo-900 border-r border-gray-300 text-center w-24 whitespace-nowrap">場所</th>
+                  <th class="p-3 text-sm font-bold text-indigo-900 border-r border-gray-300 w-1/3 min-w-[200px]">練習する言葉 (お手本)</th>
+                  <th class="p-3 text-sm font-bold text-indigo-900 border-r border-gray-300 min-w-[200px]">読み仮名</th>
+                  <th class="p-3 text-sm font-bold text-indigo-900 text-center w-20">操作</th>
+                </tr>
+              </thead>
+              <tbody id="columnsContainer" class="divide-y divide-gray-300">
+                <!-- JSで生成 -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- 作成ボタン -->
+        <div class="mt-8 pb-4 text-center">
+          <button onclick="goToPreview()" class="bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-4 px-12 rounded-full shadow-lg text-lg sm:text-xl transition-transform transform hover:scale-105 flex items-center justify-center gap-3 mx-auto">
+            <span>用紙を作成する</span>
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3" />
+            </svg>
+          </button>
+        </div>
+
+      </div> <!-- プリント作成タブ終了 -->
+
+      <!-- ストック管理タブ -->
+      <div id="tabContent-stock" class="p-6 sm:p-8 space-y-8 hidden">
+        <div class="bg-white text-gray-600 p-4 rounded-lg text-sm leading-relaxed border border-gray-200 shadow-sm">
+          <span class="font-bold text-indigo-700">【ストックの一括登録】</span><br>
+          ・ルビは、言葉に含まれる漢字の数だけ<span class="font-bold text-red-500">「・」や「スペース」で区切って</span>入力してください。<br>
+          　（例：富士山 → <span class="font-bold">ふ・じ・さん</span>、新しい → <span class="font-bold">あたら</span>、木よう日 → <span class="font-bold">もく・び</span>）
+        </div>
+
+        <div class="flex flex-col lg:flex-row gap-6">
+          <!-- 一括入力テーブル -->
+          <div class="flex-1 bg-gray-50 rounded-xl border border-gray-200 p-4 shadow-inner">
+            <div class="flex justify-between items-center mb-2">
+              <label class="font-bold text-gray-800 text-md">一括登録シート</label>
+              <button onclick="clearStockInputTable()" class="text-xs text-gray-500 hover:text-red-600 border border-gray-300 rounded px-2 py-1 bg-white transition-colors">クリア</button>
+            </div>
+            
+            <div class="overflow-x-auto bg-white rounded-lg border border-gray-300 shadow-sm max-h-[400px] overflow-y-auto">
+              <table class="w-full text-left border-collapse min-w-[300px]" id="stockInputTable">
+                <thead class="bg-indigo-50 border-b border-gray-300 sticky top-0 z-10">
+                  <tr>
+                    <th class="p-2 text-sm font-bold text-indigo-900 border-r border-gray-300 w-1/2">言葉</th>
+                    <th class="p-2 text-sm font-bold text-indigo-900">ルビ (区切り)</th>
+                  </tr>
+                </thead>
+                <tbody id="stockInputTbody" class="divide-y divide-gray-300">
+                  <!-- JSで生成 -->
+                </tbody>
+              </table>
+            </div>
+            
+            <div class="mt-4 flex flex-wrap items-center gap-2 bg-indigo-50 p-3 rounded-lg border border-indigo-200">
+              <span class="text-sm font-bold text-indigo-900">保存先カテゴリ：</span>
+              <select id="bulkCategory" class="border border-gray-300 rounded p-1.5 text-sm outline-none cursor-pointer flex-1 min-w-[120px]">
+                <option value="ひらがな">ひらがな</option>
+                <option value="カタカナ">カタカナ</option>
+                <option value="一年生" selected>一年生</option>
+                <option value="二年生">二年生</option>
+                <option value="三年生">三年生</option>
+                <option value="四年生">四年生</option>
+                <option value="五年生">五年生</option>
+                <option value="六年生">六年生</option>
+              </select>
+              <button onclick="saveBulkStock()" class="bg-indigo-600 text-white hover:bg-indigo-700 px-4 py-2 rounded font-bold text-sm shadow-sm whitespace-nowrap transition-colors">
+                表のデータを一括保存
+              </button>
+            </div>
+          </div>
+          
+          <!-- ストック一覧 -->
+          <div class="flex-1 bg-gray-50 rounded-xl border border-gray-200 p-4 shadow-inner flex flex-col">
+            <label class="font-bold text-gray-800 text-md mb-2">登録済みのストック</label>
+            <div class="flex flex-wrap gap-1.5 mb-3" id="stockTabsContainer">
+              <!-- JSで生成 -->
+            </div>
+            <div class="flex justify-between items-center mb-3">
+              <div class="flex gap-2">
+                <button onclick="generateFromSelectedStock()" class="text-xs bg-green-600 text-white px-3 py-1.5 rounded shadow hover:bg-green-700 transition flex items-center gap-1 font-bold">選択してプリントにセット</button>
+                <button onclick="removeSelectedStock()" class="text-xs bg-orange-500 text-white px-3 py-1.5 rounded shadow hover:bg-orange-600 transition flex items-center gap-1">選択して削除</button>
+                <button onclick="removeAllStock()" class="text-xs bg-red-600 text-white px-3 py-1.5 rounded shadow hover:bg-red-700 transition flex items-center gap-1">一括削除</button>
+              </div>
+              <div id="selectedCharCount" class="text-xs font-bold text-gray-600 bg-gray-200 px-3 py-1.5 rounded-full shadow-inner">選択中: 0単語</div>
+            </div>
+            <div class="bg-white border border-gray-300 rounded-lg p-3 flex-1 overflow-y-auto flex flex-col gap-2 shadow-inner min-h-[300px] max-h-[500px]" id="stockListContainer">
+              <!-- JSで生成 -->
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 画面2: プレビュー・印刷画面 -->
+  <div id="previewView" class="hidden h-full flex-col bg-gray-200 font-sans">
+    
+    <!-- プレビュー画面のヘッダー -->
+    <div class="bg-white border-b shadow-sm p-4 flex justify-between items-center sticky top-0 z-50 no-print flex-shrink-0">
+      <button onclick="goToSetup()" class="px-4 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-lg transition-colors flex items-center gap-2 border border-gray-300">
+        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
+          <path fill-rule="evenodd" d="M9.707 16.707a1 1 0 01-1.414 0l-6-6a1 1 0 010-1.414l6-6a1 1 0 011.414 1.414L5.414 9H17a1 1 0 110 2H5.414l4.293 4.293a1 1 0 010 1.414z" clip-rule="evenodd" />
+        </svg>
+        設定に戻る
+      </button>
+      
+      <div class="text-center hidden sm:block">
+        <h2 class="font-bold text-gray-800 text-lg">作成されたプリント</h2>
+      </div>
+      
+      <div class="flex gap-2 sm:gap-4">
+        <button onclick="window.print()" title="送信先で「PDFに保存」を選択してください" class="px-4 sm:px-6 py-2.5 bg-green-600 hover:bg-green-700 text-white font-bold rounded-lg shadow-md transition-colors flex items-center gap-2 text-sm sm:text-base">
+          <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+          </svg>
+          PDFで保存
+        </button>
+        <button onclick="window.print()" class="px-4 sm:px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg shadow-md transition-colors flex items-center gap-2 text-sm sm:text-base">
+          <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
+          </svg>
+          印刷する
+        </button>
+      </div>
+    </div>
+    
+    <!-- プレビュー表示エリア -->
+    <div class="flex-1 overflow-auto p-4 md:p-8 flex flex-col items-center gap-8" id="previewArea">
+      <!-- JSでページ（枚数分）を自動生成 -->
+    </div>
+  </div>
+
+<script>
+  let columnsData = [];
+  let wordStock = []; // 追加：言葉ストック用配列
+  let currentStockCategory = 'すべて'; // 追加：現在選択されているストックタブ
+  let selectedStockItems = new Set(); // 追加：選択されたストックの参照を保持
+
+  // アプリケーション初期化
+  function initApp() {
+    initData();
+    loadStock(); // 追加：保存されたストックの読み込み
+    setupEventListeners();
+    renderInputFields(); // 初期描画（プレビューはボタンを押すまで描画しない）
+    renderStockTabs(); // 追加：ストックカテゴリタブの描画
+    renderStockList(); // 追加：ストック一覧の描画
+    renderStockInputTable(); // 追加：ストック一括入力テーブルの描画
+    updateSelectedCharCount(); // 初期化時に文字数カウントを更新
+  }
+
+  function initData() {
+    // データは初期状態を空にする
+    columnsData = [];
+    // 最大10枚×10列 = 100列分まで空データで埋めておく
+    for(let i = 0; i < 100; i++) {
+      columnsData.push([]);
+    }
+  }
+
+  function setupEventListeners() {
+    document.getElementById('gridType').addEventListener('change', () => {
+      renderInputFields();
+    });
+    // 作成枚数を変更したときにも入力欄を更新
+    document.getElementById('pageCount').addEventListener('change', () => {
+      renderInputFields();
+    });
+  }
+
+  // 選択中の単語数を更新
+  function updateSelectedCharCount() {
+    let count = selectedStockItems.size;
+    const countEl = document.getElementById('selectedCharCount');
+    if (countEl) {
+      countEl.textContent = `選択中: ${count}単語`;
+    }
+  }
+
+  // タブ切り替え
+  function switchTab(tabId) {
+    const printTab = document.getElementById('tabContent-print');
+    const stockTab = document.getElementById('tabContent-stock');
+    const printBtn = document.getElementById('tabBtn-print');
+    const stockBtn = document.getElementById('tabBtn-stock');
+
+    if (tabId === 'print') {
+      printTab.classList.remove('hidden');
+      printTab.classList.add('block');
+      stockTab.classList.remove('block');
+      stockTab.classList.add('hidden');
+      
+      printBtn.className = "flex-1 py-3 sm:py-4 text-center font-bold text-indigo-700 border-b-2 border-indigo-600 bg-white";
+      stockBtn.className = "flex-1 py-3 sm:py-4 text-center font-bold text-gray-500 hover:text-indigo-600 hover:bg-gray-100 transition-colors";
+    } else {
+      printTab.classList.remove('block');
+      printTab.classList.add('hidden');
+      stockTab.classList.remove('hidden');
+      stockTab.classList.add('block');
+      
+      printBtn.className = "flex-1 py-3 sm:py-4 text-center font-bold text-gray-500 hover:text-indigo-600 hover:bg-gray-100 transition-colors";
+      stockBtn.className = "flex-1 py-3 sm:py-4 text-center font-bold text-indigo-700 border-b-2 border-indigo-600 bg-white";
+    }
+  }
+
+  // 画面遷移：プレビューを表示
+  function goToPreview() {
+    document.getElementById('setupView').classList.add('hidden');
+    document.getElementById('previewView').classList.remove('hidden');
+    document.getElementById('previewView').classList.add('flex');
+    renderPreview(); // ここで初めてプレビューを生成
+  }
+
+  // 画面遷移：設定に戻る
+  function goToSetup() {
+    document.getElementById('previewView').classList.add('hidden');
+    document.getElementById('previewView').classList.remove('flex');
+    document.getElementById('setupView').classList.remove('hidden');
+  }
+
+  // 入力UIの生成
+  function renderInputFields() {
+    const gridValue = document.getElementById('gridType').value;
+    const [cols, rows] = gridValue.split(',').map(Number);
+    const pageCount = parseInt(document.getElementById('pageCount').value, 10) || 1;
+    const totalCols = cols * pageCount; // 全ページ分の合計列数
+    
+    const container = document.getElementById('columnsContainer');
+    container.innerHTML = '';
+    
+    for (let c = 0; c < totalCols; c++) {
+      const colData = columnsData[c] || [];
+      const textValue = colData.map(item => item.char).join('');
+      
+      const tr = document.createElement('tr');
+      tr.className = 'hover:bg-gray-50 transition-colors';
+      
+      // 場所列
+      const tdPlace = document.createElement('td');
+      tdPlace.className = 'p-3 border-r border-gray-300 text-center font-bold text-gray-700 text-sm whitespace-nowrap bg-gray-50';
+      const pageNum = Math.floor(c / cols) + 1;
+      const colNum = (c % cols) + 1;
+      tdPlace.innerHTML = `${pageNum}枚目<br>${colNum}列目<br><span class="text-xs text-gray-400 font-normal">${colNum === 1 ? '(右端)' : ''}</span>`;
+      
+      // お手本入力列
+      const tdInput = document.createElement('td');
+      tdInput.className = 'p-3 border-r border-gray-300';
+      const textInput = document.createElement('input');
+      textInput.type = 'text';
+      textInput.id = `word-input-${c}`;
+      textInput.className = 'w-full border border-gray-300 rounded p-2 text-lg focus:ring-2 focus:ring-indigo-500 outline-none shadow-inner';
+      textInput.style.fontFamily = "'Klee One', serif";
+      textInput.placeholder = '練習する漢字を入力';
+      textInput.value = textValue;
+      
+      textInput.oninput = (e) => handleTextChange(c, e.target.value);
+      
+      // スプレッドシートからの複数セルペースト対応
+      textInput.addEventListener('paste', (e) => {
+        const pasteData = (e.clipboardData || window.clipboardData).getData('text');
+        if (!pasteData) return;
+
+        // ペーストデータにタブまたは改行が含まれている場合のみ分割処理
+        if (pasteData.includes('\t') || pasteData.includes('\n')) {
+          e.preventDefault(); // 通常のペーストをキャンセル
+          const values = pasteData.split(/\t|\r?\n/); // タブまたは改行で分割
+          
+          // 末尾の空文字（コピー時の余分な改行など）を除去
+          if (values.length > 0 && values[values.length - 1] === '') {
+            values.pop();
+          }
+
+          let targetCol = c;
+          for (let i = 0; i < values.length; i++) {
+            if (targetCol >= totalCols) break; // 作成列数を超えたら終了
+            
+            const val = values[i];
+            handleTextChange(targetCol, val); // データとルビ枠を更新
+            
+            // 入力欄の見た目も更新
+            const targetInput = document.getElementById(`word-input-${targetCol}`);
+            if (targetInput) {
+              targetInput.value = val;
+            }
+            targetCol++;
+          }
+        }
+      });
+
+      tdInput.appendChild(textInput);
+      
+      // ルビ列
+      const tdRuby = document.createElement('td');
+      tdRuby.className = 'p-3 border-r border-gray-300';
+      const rubyArea = document.createElement('div');
+      rubyArea.id = `ruby-area-${c}`;
+      rubyArea.className = 'flex flex-wrap gap-2 items-center min-h-[40px]';
+      tdRuby.appendChild(rubyArea);
+      
+      // 操作列
+      const tdAction = document.createElement('td');
+      tdAction.className = 'p-2 text-center align-middle';
+      
+      const actionDiv = document.createElement('div');
+      actionDiv.className = 'flex flex-col gap-1.5 items-center justify-center';
+
+      const stockBtn = document.createElement('button');
+      stockBtn.onclick = () => addStockFromRow(c);
+      stockBtn.className = 'text-xs font-bold text-indigo-600 hover:text-white bg-indigo-50 hover:bg-indigo-500 px-2 py-1.5 rounded border border-indigo-300 hover:border-indigo-500 transition-colors shadow-sm w-full whitespace-nowrap';
+      stockBtn.textContent = 'ストック';
+
+      const clearBtn = document.createElement('button');
+      clearBtn.onclick = () => clearColumn(c);
+      clearBtn.className = 'text-xs text-gray-500 hover:text-red-600 bg-white hover:bg-red-50 px-2 py-1.5 rounded border border-gray-300 transition-colors shadow-sm w-full whitespace-nowrap';
+      clearBtn.textContent = 'クリア';
+
+      actionDiv.appendChild(stockBtn);
+      actionDiv.appendChild(clearBtn);
+      tdAction.appendChild(actionDiv);
+      
+      tr.appendChild(tdPlace);
+      tr.appendChild(tdInput);
+      tr.appendChild(tdRuby);
+      tr.appendChild(tdAction);
+      container.appendChild(tr);
+      
+      // 初期状態のルビエリアを描画
+      renderRubyArea(c, rubyArea);
+    }
+  }
+
+  // テキストが入力された時の処理
+  function handleTextChange(colIndex, newText) {
+    const oldData = columnsData[colIndex] || [];
+    const newData = [];
+    
+    for (let i = 0; i < newText.length; i++) {
+      const char = newText[i];
+      let ruby = '';
+      
+      const oldItemIndex = oldData.findIndex(item => item.char === char && item.ruby !== '');
+      if (oldItemIndex !== -1) {
+        // すでに入力済みのルビがあれば引き継ぐ
+        ruby = oldData[oldItemIndex].ruby;
+        oldData[oldItemIndex].ruby = ''; 
+      }
+      
+      newData.push({ char, ruby });
+    }
+    
+    columnsData[colIndex] = newData;
+    
+    const rubyArea = document.getElementById(`ruby-area-${colIndex}`);
+    if (rubyArea) {
+      renderRubyArea(colIndex, rubyArea);
+    }
+  }
+
+  // 抽出した漢字のルビ入力欄を描画
+  function renderRubyArea(colIndex, containerElement) {
+    const colData = columnsData[colIndex] || [];
+    containerElement.innerHTML = '';
+    
+    const hasKanji = colData.some(item => /[\u4E00-\u9FFF々]/.test(item.char));
+    
+    if (!hasKanji && colData.length > 0) {
+      const msg = document.createElement('div');
+      msg.className = 'text-xs text-gray-400 py-1';
+      msg.textContent = '※漢字が含まれていません';
+      containerElement.appendChild(msg);
+      return;
+    }
+
+    colData.forEach((item, charIndex) => {
+      if (/[\u4E00-\u9FFF々]/.test(item.char)) {
+        const wrap = document.createElement('div');
+        wrap.className = 'flex items-center gap-1.5 bg-indigo-50 border border-indigo-200 rounded px-2 py-1 shadow-sm';
+        wrap.innerHTML = `<span class="font-bold text-indigo-900" style="font-family: 'Klee One', serif;">${item.char}</span>`;
+        
+        const rubyInput = document.createElement('input');
+        rubyInput.type = 'text';
+        rubyInput.className = 'w-14 border border-gray-300 rounded p-1 text-sm focus:ring-1 focus:ring-indigo-500 outline-none text-center shadow-inner';
+        rubyInput.style.fontFamily = "'Klee One', serif";
+        rubyInput.placeholder = 'ルビ';
+        rubyInput.value = item.ruby;
+        rubyInput.oninput = (e) => {
+          columnsData[colIndex][charIndex].ruby = e.target.value;
+        };
+        
+        wrap.appendChild(rubyInput);
+        containerElement.appendChild(wrap);
+      }
+    });
+  }
+
+  // ================= ストック機能のロジック =================
+
+  // ローカルストレージから読み込み
+  function loadStock() {
+    const saved = localStorage.getItem('kanjiPrintStock');
+    if (saved) {
+      try {
+        wordStock = JSON.parse(saved);
+        // 旧データフォーマットとの互換性対応
+        let modified = false;
+        wordStock.forEach(item => {
+          if (!item.category) { item.category = '一年生'; modified = true; }
+          if (!item.rubies) {
+            item.rubies = Array(item.word.length).fill('');
+            if (item.ruby) {
+              const firstKanjiIndex = item.word.split('').findIndex(char => /[\u4E00-\u9FFF々]/.test(char));
+              if (firstKanjiIndex !== -1) {
+                item.rubies[firstKanjiIndex] = item.ruby;
+              }
+            }
+            modified = true;
+          }
+        });
+        if (modified) saveStock();
+      } catch(e) {
+        wordStock = [];
+      }
+    }
+  }
+
+  // ローカルストレージへ保存
+  function saveStock() {
+    localStorage.setItem('kanjiPrintStock', JSON.stringify(wordStock));
+    renderStockList();
+  }
+
+  // メッセージ表示用
+  function showStockMessage(msg) {
+    const msgEl = document.getElementById('stockMessage');
+    if (msgEl) {
+      msgEl.textContent = msg;
+      setTimeout(() => { msgEl.textContent = ''; }, 3000);
+    }
+  }
+
+  // 中黒やスペースで区切られたルビ文字列を配列に変換
+  function parseRubyString(word, rubyStr) {
+    const rubies = Array(word.length).fill('');
+    if (!rubyStr) return rubies;
+    
+    // 中黒、読点、カンマ、全角・半角スペースで分割
+    const rubyParts = rubyStr.split(/[・、, 　]+/).filter(Boolean);
+    let partIndex = 0;
+    
+    for (let i = 0; i < word.length; i++) {
+      const char = word[i];
+      // 漢字にのみ順番にルビを割り当てる
+      if (/[\u4E00-\u9FFF々]/.test(char)) {
+        if (partIndex < rubyParts.length) {
+          rubies[i] = rubyParts[partIndex];
+          partIndex++;
+        }
+      }
+    }
+    return rubies;
+  }
+
+  // ストック入力用テーブルの生成
+  function renderStockInputTable() {
+    const tbody = document.getElementById('stockInputTbody');
+    if (!tbody) return;
+    tbody.innerHTML = '';
+    
+    for (let i = 0; i < 100; i++) {
+      const tr = document.createElement('tr');
+      tr.className = 'hover:bg-gray-50 transition-colors';
+      
+      const tdWord = document.createElement('td');
+      tdWord.className = 'p-1 border-r border-gray-300';
+      const inputWord = document.createElement('input');
+      inputWord.type = 'text';
+      inputWord.className = 'w-full p-2 border border-transparent hover:border-gray-300 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 rounded outline-none text-sm transition-all bg-transparent focus:bg-white';
+      inputWord.id = `stock-in-word-${i}`;
+      
+      // エクセルからのペースト対応
+      inputWord.addEventListener('paste', (e) => handleStockTablePaste(e, i, 0));
+      tdWord.appendChild(inputWord);
+      
+      const tdRuby = document.createElement('td');
+      tdRuby.className = 'p-1';
+      const inputRuby = document.createElement('input');
+      inputRuby.type = 'text';
+      inputRuby.className = 'w-full p-2 border border-transparent hover:border-gray-300 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 rounded outline-none text-sm transition-all bg-transparent focus:bg-white';
+      inputRuby.id = `stock-in-ruby-${i}`;
+      
+      inputRuby.addEventListener('paste', (e) => handleStockTablePaste(e, i, 1));
+      tdRuby.appendChild(inputRuby);
+      
+      tr.appendChild(tdWord);
+      tr.appendChild(tdRuby);
+      tbody.appendChild(tr);
+    }
+  }
+
+  // ストックテーブルでのペースト処理
+  function handleStockTablePaste(e, startRow, startCol) {
+    const pasteData = (e.clipboardData || window.clipboardData).getData('text');
+    if (!pasteData || (!pasteData.includes('\t') && !pasteData.includes('\n'))) return;
+    
+    e.preventDefault();
+    const rows = pasteData.split(/\r?\n/);
+    if (rows.length > 0 && rows[rows.length - 1] === '') rows.pop();
+    
+    for (let r = 0; r < rows.length; r++) {
+      const targetRow = startRow + r;
+      if (targetRow >= 100) break; // 100行まで
+      
+      const cols = rows[r].split('\t');
+      
+      if (startCol === 0) {
+        // 言言葉列にペーストした場合
+        const wordInput = document.getElementById(`stock-in-word-${targetRow}`);
+        if (wordInput && cols[0]) wordInput.value = cols[0].trim();
+        
+        const rubyInput = document.getElementById(`stock-in-ruby-${targetRow}`);
+        if (rubyInput && cols[1]) rubyInput.value = cols[1].trim();
+      } else {
+        // ルビ列にペーストした場合
+        const rubyInput = document.getElementById(`stock-in-ruby-${targetRow}`);
+        if (rubyInput && cols[0]) rubyInput.value = cols[0].trim();
+      }
+    }
+  }
+
+  // ストック入力テーブルをクリア
+  function clearStockInputTable() {
+    for (let i = 0; i < 100; i++) {
+      const w = document.getElementById(`stock-in-word-${i}`);
+      const r = document.getElementById(`stock-in-ruby-${i}`);
+      if (w) w.value = '';
+      if (r) r.value = '';
+    }
+  }
+
+  // 一括保存処理
+  function saveBulkStock() {
+    const category = document.getElementById('bulkCategory').value;
+    let addedCount = 0;
+    
+    for (let i = 0; i < 100; i++) {
+      const wordInput = document.getElementById(`stock-in-word-${i}`);
+      const rubyInput = document.getElementById(`stock-in-ruby-${i}`);
+      
+      const word = wordInput ? wordInput.value.trim() : '';
+      const rubyStr = rubyInput ? rubyInput.value.trim() : '';
+      
+      if (!word) continue;
+      
+      const rubies = parseRubyString(word, rubyStr);
+      
+      const existingIndex = wordStock.findIndex(item => item.word === word);
+      if (existingIndex >= 0) {
+        wordStock[existingIndex].rubies = rubies;
+        wordStock[existingIndex].category = category;
+      } else {
+        wordStock.push({ word, rubies, category });
+      }
+      addedCount++;
+    }
+    
+    if (addedCount > 0) {
+      saveStock();
+      clearStockInputTable();
+      showToast(`${addedCount}件の言葉を「${category}」に保存しました`);
+    } else {
+      showModalMessage("保存する言葉が入力されていません。");
+    }
+  }
+
+  // ストックから削除
+  function removeStock(index) {
+    const item = wordStock[index];
+    if (selectedStockItems.has(item)) {
+      selectedStockItems.delete(item);
+      updateSelectedCharCount();
+    }
+    wordStock.splice(index, 1);
+    saveStock();
+  }
+
+  // 選択して削除
+  function removeSelectedStock() {
+    if (selectedStockItems.size === 0) {
+      showModalMessage('削除する項目にチェックを入れてください。');
+      return;
+    }
+    
+    showConfirmModal(`選択した ${selectedStockItems.size} 件のストックを削除しますか？`, () => {
+      wordStock = wordStock.filter(item => !selectedStockItems.has(item));
+      selectedStockItems.clear();
+      updateSelectedCharCount();
+      saveStock();
+      showToast('選択した項目を削除しました。');
+    });
+  }
+
+  // 一括削除
+  function removeAllStock() {
+    const filteredStock = currentStockCategory === 'すべて' 
+      ? wordStock 
+      : wordStock.filter(item => item.category === currentStockCategory);
+
+    if (filteredStock.length === 0) {
+      showModalMessage('削除するストックがありません。');
+      return;
+    }
+
+    const targetName = currentStockCategory === 'すべて' ? 'すべて' : `「${currentStockCategory}」カテゴリ`;
+    showConfirmModal(`【警告】${targetName}のストックをすべて削除しますか？\nこの操作は元に戻せません。`, () => {
+      if (currentStockCategory === 'すべて') {
+        wordStock = [];
+        selectedStockItems.clear();
+      } else {
+        wordStock.filter(item => item.category === currentStockCategory).forEach(item => {
+          selectedStockItems.delete(item);
+        });
+        wordStock = wordStock.filter(item => item.category !== currentStockCategory);
+      }
+      updateSelectedCharCount();
+      saveStock();
+      showToast(`${targetName}のストックを削除しました。`);
+    });
+  }
+
+  // 確認用カスタムモーダル
+  function showConfirmModal(msg, onConfirm) {
+    const overlay = document.createElement('div');
+    overlay.className = 'fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[100] transition-opacity';
+    const box = document.createElement('div');
+    box.className = 'bg-white p-6 rounded-lg shadow-xl max-w-sm w-full mx-4 text-center';
+    
+    const text = document.createElement('p');
+    text.className = 'text-gray-800 font-bold mb-6';
+    text.innerHTML = msg.replace(/\n/g, '<br>');
+    
+    const btnContainer = document.createElement('div');
+    btnContainer.className = 'flex justify-center gap-3';
+    
+    const cancelBtn = document.createElement('button');
+    cancelBtn.className = 'px-4 py-2 bg-gray-200 text-gray-800 rounded-lg hover:bg-gray-300 font-bold text-sm transition-colors';
+    cancelBtn.textContent = 'キャンセル';
+    cancelBtn.onclick = () => document.body.removeChild(overlay);
+    
+    const okBtn = document.createElement('button');
+    okBtn.className = 'px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 font-bold text-sm transition-colors shadow-sm';
+    okBtn.textContent = '削除する';
+    okBtn.onclick = () => {
+      onConfirm();
+      document.body.removeChild(overlay);
+    };
+    
+    btnContainer.appendChild(cancelBtn);
+    btnContainer.appendChild(okBtn);
+    
+    box.appendChild(text);
+    box.appendChild(btnContainer);
+    overlay.appendChild(box);
+    document.body.appendChild(overlay);
+  }
+
+  // ストックのカテゴリタブを描画
+  function renderStockTabs() {
+    const container = document.getElementById('stockTabsContainer');
+    if (!container) return;
+    container.innerHTML = '';
+    
+    const categories = ['すべて', 'ひらがな', 'カタカナ', '一年生', '二年生', '三年生', '四年生', '五年生', '六年生'];
+    
+    categories.forEach(cat => {
+      const btn = document.createElement('button');
+      const isActive = cat === currentStockCategory;
+      btn.className = `px-3 py-1 text-xs font-bold rounded-full transition-colors border ${
+        isActive 
+          ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm' 
+          : 'bg-white text-gray-600 border-gray-300 hover:bg-indigo-50 hover:text-indigo-600'
+      }`;
+      btn.textContent = cat;
+      btn.onclick = () => {
+        currentStockCategory = cat;
+        renderStockTabs();
+        renderStockList();
+      };
+      container.appendChild(btn);
+    });
+  }
+
+  // ストック一覧を描画
+  function renderStockList() {
+    const container = document.getElementById('stockListContainer');
+    if (!container) return;
+    
+    container.innerHTML = '';
+
+    const filteredStock = currentStockCategory === 'すべて' 
+      ? wordStock 
+      : wordStock.filter(item => item.category === currentStockCategory);
+    
+    if (filteredStock.length === 0) {
+      container.innerHTML = '<div class="text-gray-400 text-sm w-full text-center mt-4 pt-4">言葉がストックされていません。</div>';
+      return;
+    }
+    
+    filteredStock.forEach((item) => {
+      const index = wordStock.indexOf(item); // 削除用に元の配列のインデックスを取得
+      const tag = document.createElement('div');
+      tag.className = 'bg-gray-100 border border-gray-300 rounded-lg px-3 py-2 flex items-center gap-3 shadow-sm justify-between hover:bg-white transition-colors';
+      
+      const leftDiv = document.createElement('div');
+      leftDiv.className = 'flex items-center gap-3';
+
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.className = 'stock-checkbox w-4 h-4 text-indigo-600 rounded border-gray-300 focus:ring-indigo-500 cursor-pointer';
+      checkbox.value = index;
+      if (selectedStockItems.has(item)) {
+        checkbox.checked = true;
+      }
+      checkbox.addEventListener('change', (e) => {
+        if (e.target.checked) {
+          selectedStockItems.add(item);
+        } else {
+          selectedStockItems.delete(item);
+        }
+        updateSelectedCharCount();
+      });
+      leftDiv.appendChild(checkbox);
+
+      const catBadge = document.createElement('span');
+      catBadge.className = 'text-[11px] bg-indigo-100 text-indigo-800 px-2 py-1 rounded font-bold min-w-[50px] text-center';
+      catBadge.textContent = item.category || '未分類';
+      
+      const textSpan = document.createElement('span');
+      textSpan.className = 'text-base';
+      
+      // ルビを見やすく表示する
+      let displayHtml = '';
+      for (let i = 0; i < item.word.length; i++) {
+        const char = item.word[i];
+        const ruby = item.rubies && item.rubies[i] ? item.rubies[i] : '';
+        if (ruby) {
+          displayHtml += `<ruby class="mr-1"><span class="font-bold text-gray-800">${char}</span><rt class="text-[10px] text-gray-500">${ruby}</rt></ruby>`;
+        } else {
+          displayHtml += `<span class="font-bold text-gray-800">${char}</span>`;
+        }
+      }
+      textSpan.innerHTML = displayHtml;
+      
+      leftDiv.appendChild(catBadge);
+      leftDiv.appendChild(textSpan);
+
+      const delBtn = document.createElement('button');
+      delBtn.className = 'text-gray-400 hover:text-red-500 font-bold ml-1 rounded p-1 hover:bg-red-50 transition-colors text-xs border border-transparent hover:border-red-200';
+      delBtn.innerHTML = '削除';
+      delBtn.onclick = () => removeStock(index);
+      
+      tag.appendChild(leftDiv);
+      tag.appendChild(delBtn);
+      container.appendChild(tag);
+    });
+  }
+
+  // ストックから自動抽出して入力欄を埋める
+  function generateFromStock() {
+    if (wordStock.length === 0) {
+      showStockMessage("言葉がストックされていません。");
+      return;
+    }
+
+    // 選択されたカテゴリを取得
+    const checkboxes = document.querySelectorAll('.gen-category:checked');
+    const selectedCategories = Array.from(checkboxes).map(cb => cb.value);
+
+    if (selectedCategories.length === 0) {
+      showStockMessage("対象のカテゴリが選択されていません。");
+      return;
+    }
+
+    const gridValue = document.getElementById('gridType').value;
+    const [cols, rows] = gridValue.split(',').map(Number);
+    const pageCount = parseInt(document.getElementById('pageCount').value, 10) || 1;
+    const totalCols = cols * pageCount;
+
+    // 選択されたカテゴリに合致し、かつ現在の「段数(rows)」に収まる文字数の言葉を抽出
+    const availableWords = wordStock.filter(item => {
+      return selectedCategories.includes(item.category) && item.word.length <= rows;
+    });
+
+    if (availableWords.length === 0) {
+      showStockMessage(`条件（カテゴリ・段数）に合う言葉がありません。`);
+      return;
+    }
+
+    // 重複を避けるためにシャッフル
+    const shuffled = [...availableWords].sort(() => Math.random() - 0.5);
+    
+    // 一度すべての入力欄をクリア
+    clearAllData();
+
+    // 抽出した言葉を順番に列に割り当て
+    let wordIndex = 0;
+    for (let c = 0; c < totalCols; c++) {
+      if (wordIndex >= shuffled.length) {
+        // 全部の言葉を使い切ったら、再度シャッフルしてループ
+        shuffled.sort(() => Math.random() - 0.5);
+        wordIndex = 0;
+      }
+      
+      const selectedItem = shuffled[wordIndex];
+      
+      // 文字を入力データに流し込む（この時点で配列が作られる）
+      handleTextChange(c, selectedItem.word);
+      
+      // 一文字ずつのルビを割り当て
+      if (selectedItem.rubies) {
+        for (let i = 0; i < selectedItem.word.length; i++) {
+          if (selectedItem.rubies[i]) {
+            columnsData[c][i].ruby = selectedItem.rubies[i];
+          }
+        }
+      }
+
+      wordIndex++;
+    }
+
+    // 最後に画面の入力UIを更新
+    renderInputFields();
+    showStockMessage('選択したカテゴリから言葉をセットしました！');
+  }
+
+  // ストック一覧でチェック（選択）した言葉を入力欄にセットする機能
+  function generateFromSelectedStock() {
+    if (selectedStockItems.size === 0) {
+      showModalMessage('練習にセットする言葉にチェックを入れてください。');
+      return;
+    }
+
+    const gridValue = document.getElementById('gridType').value;
+    const [cols, rows] = gridValue.split(',').map(Number);
+    const pageCount = parseInt(document.getElementById('pageCount').value, 10) || 1;
+    const totalCols = cols * pageCount;
+
+    // 選択された項目のデータを取得
+    const selectedWords = Array.from(selectedStockItems);
+
+    // 現在の「段数(rows)」に収まる文字数の言葉のみ抽出
+    const availableWords = selectedWords.filter(item => item.word.length <= rows);
+
+    if (availableWords.length === 0) {
+      showModalMessage(`選択した言葉は現在の段数（${rows}段）に収まりません。`);
+      return;
+    }
+
+    // 一度すべての入力欄をクリア
+    clearAllData();
+
+    // 抽出した言葉を順番に列に割り当て
+    let wordIndex = 0;
+    for (let c = 0; c < totalCols; c++) {
+      if (wordIndex >= availableWords.length) {
+        // 選択した言葉を使い切ったら、最初に戻って繰り返す（ランダムにはしない）
+        wordIndex = 0;
+      }
+      
+      const selectedItem = availableWords[wordIndex];
+      
+      // 文字を入力データに流し込む
+      handleTextChange(c, selectedItem.word);
+      
+      // 一文字ずつのルビを割り当て
+      if (selectedItem.rubies) {
+        for (let i = 0; i < selectedItem.word.length; i++) {
+          if (selectedItem.rubies[i]) {
+            columnsData[c][i].ruby = selectedItem.rubies[i];
+          }
+        }
+      }
+
+      wordIndex++;
+    }
+
+    // 最後に画面の入力UIを更新
+    renderInputFields();
+    
+    // 成功メッセージを表示し、プリント作成タブへ移動
+    showToast('選択した言葉をセットしました！');
+    
+    selectedStockItems.clear();
+    updateSelectedCharCount();
+    renderStockList();
+    
+    switchTab('print');
+  }
+
+  // ==========================================================
+
+  // 1列クリア
+  function clearColumn(col) {
+    const inputEl = document.getElementById(`word-input-${col}`);
+    if (inputEl) {
+      inputEl.value = '';
+      handleTextChange(col, '');
+    }
+  }
+
+  // 行から直接ストックに追加
+  function addStockFromRow(colIndex) {
+    const colData = columnsData[colIndex] || [];
+    const word = colData.map(item => item.char).join('').trim();
+    
+    if (!word) {
+      showModalMessage("言葉が入力されていません。");
+      return;
+    }
+
+    const rubies = colData.map(item => item.ruby || '');
+    
+    // カテゴリ選択のカスタムモーダルを表示
+    showCategoryModal(word, rubies);
+  }
+
+  // エラー用のメッセージモーダル
+  function showModalMessage(msg) {
+    const overlay = document.createElement('div');
+    overlay.className = 'fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[100]';
+    const box = document.createElement('div');
+    box.className = 'bg-white p-6 rounded-lg shadow-xl text-center max-w-sm w-full mx-4';
+    const text = document.createElement('p');
+    text.className = 'text-gray-800 font-bold mb-4';
+    text.textContent = msg;
+    const btn = document.createElement('button');
+    btn.className = 'bg-indigo-600 text-white px-6 py-2 rounded-lg font-bold hover:bg-indigo-700 transition-colors';
+    btn.textContent = 'OK';
+    btn.onclick = () => document.body.removeChild(overlay);
+    
+    box.appendChild(text);
+    box.appendChild(btn);
+    overlay.appendChild(box);
+    document.body.appendChild(overlay);
+  }
+
+  // カテゴリ選択カスタムモーダル
+  function showCategoryModal(word, rubies) {
+    const overlay = document.createElement('div');
+    overlay.className = 'fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[100] transition-opacity';
+    const box = document.createElement('div');
+    box.className = 'bg-white p-6 rounded-lg shadow-xl max-w-sm w-full mx-4';
+    
+    const title = document.createElement('h3');
+    title.className = 'text-lg font-bold text-gray-800 mb-2';
+    title.textContent = `「${word}」をストック`;
+    
+    const desc = document.createElement('p');
+    desc.className = 'text-sm text-gray-600 mb-4';
+    desc.textContent = '保存先のカテゴリを選択してください。';
+    
+    const select = document.createElement('select');
+    select.className = 'w-full border border-gray-300 rounded-lg p-2.5 mb-4 focus:ring-2 focus:ring-indigo-500 outline-none cursor-pointer';
+    const categories = ['ひらがな', 'カタカナ', '一年生', '二年生', '三年生', '四年生', '五年生', '六年生'];
+    categories.forEach(cat => {
+      const opt = document.createElement('option');
+      opt.value = cat;
+      opt.textContent = cat;
+      if (cat === '一年生') opt.selected = true; // デフォルトは一年生
+      select.appendChild(opt);
+    });
+
+    // 既存チェック
+    const existingIndex = wordStock.findIndex(item => item.word === word);
+    let warning = null;
+    if (existingIndex >= 0) {
+      warning = document.createElement('p');
+      warning.className = 'text-xs text-red-600 mb-4 font-bold bg-red-50 p-2 rounded border border-red-200';
+      warning.textContent = '※すでにストックされています。上書き保存します。';
+    }
+    
+    const btnContainer = document.createElement('div');
+    btnContainer.className = 'flex justify-end gap-3 mt-2';
+    
+    const cancelBtn = document.createElement('button');
+    cancelBtn.className = 'px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 font-bold text-sm transition-colors border border-gray-300';
+    cancelBtn.textContent = 'キャンセル';
+    cancelBtn.onclick = () => document.body.removeChild(overlay);
+    
+    const saveBtn = document.createElement('button');
+    saveBtn.className = 'px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 font-bold text-sm transition-colors shadow-sm';
+    saveBtn.textContent = '保存する';
+    saveBtn.onclick = () => {
+      const category = select.value;
+      if (existingIndex >= 0) {
+        wordStock[existingIndex].rubies = rubies;
+        wordStock[existingIndex].category = category;
+      } else {
+        wordStock.push({ word, rubies, category });
+      }
+      saveStock();
+      document.body.removeChild(overlay);
+      
+      showStockMessage(`「${word}」を${category}にストックしました！`); // アコーディオン内のメッセージ
+      showToast(`「${word}」を${category}に保存しました`); // 画面下部のトースト通知
+    };
+    
+    btnContainer.appendChild(cancelBtn);
+    btnContainer.appendChild(saveBtn);
+    
+    box.appendChild(title);
+    box.appendChild(desc);
+    box.appendChild(select);
+    if (warning) box.appendChild(warning);
+    box.appendChild(btnContainer);
+    
+    overlay.appendChild(box);
+    document.body.appendChild(overlay);
+  }
+
+  // トースト通知（画面下部にふわっと表示して消える）
+  function showToast(msg) {
+    const toast = document.createElement('div');
+    toast.className = 'fixed bottom-8 left-1/2 transform -translate-x-1/2 bg-gray-800 text-white px-6 py-3 rounded-full shadow-lg z-[200] font-bold text-sm transition-opacity duration-300 opacity-0 pointer-events-none';
+    toast.textContent = msg;
+    document.body.appendChild(toast);
+    
+    // アニメーションで表示
+    requestAnimationFrame(() => {
+      setTimeout(() => { toast.classList.remove('opacity-0'); }, 10);
+    });
+    
+    // 3秒後に消える
+    setTimeout(() => {
+      toast.classList.add('opacity-0');
+      setTimeout(() => document.body.removeChild(toast), 300);
+    }, 3000);
+  }
+
+  // すべてクリア
+  function clearAllData() {
+    for(let i=0; i<100; i++) {
+      clearColumn(i);
+    }
+  }
+
+  // B5用紙サイズに収まるマス目と行間の計算（ルビ枠込み）
+  function calculateDimensions(cols, rows) {
+    const maxWidth = 158; // B5横(182) - 左右余白(12*2) = 158mm
+    const maxHeight = 221; // B5縦(256) - 上下余白(20+15) = 221mm
+    
+    // ルビ枠の幅を漢字マスサイズの35%とする
+    const rubyRatio = 0.35;
+    const colGap = 0; // 列間の隙間をなくす
+    
+    // 横幅と高さを独立して計算し、領域いっぱいに広げる
+    const masuWidth = maxWidth / (cols * (1 + rubyRatio));
+    const rubyWidth = masuWidth * rubyRatio;
+    const masuHeight = maxHeight / rows;
+    
+    return { masuWidth, masuHeight, rubyWidth, colGap };
+  }
+
+  // プレビュー全体の描画
+  function renderPreview() {
+    const gridValue = document.getElementById('gridType').value;
+    const [cols, rows] = gridValue.split(',').map(Number);
+    const pageCount = parseInt(document.getElementById('pageCount').value, 10) || 1;
+    
+    const pattern = document.getElementById('pattern').value;
+    const traceAll = (pattern === 'all');
+    const traceCount = parseInt(pattern, 10) || 0;
+
+    // マスサイズの計算とCSS変数の更新
+    const { masuWidth, masuHeight, rubyWidth, colGap } = calculateDimensions(cols, rows);
+    document.documentElement.style.setProperty('--masu-width', `${masuWidth}mm`);
+    document.documentElement.style.setProperty('--masu-height', `${masuHeight}mm`);
+    document.documentElement.style.setProperty('--ruby-width', `${rubyWidth}mm`);
+    document.documentElement.style.setProperty('--col-gap', `${colGap}mm`);
+
+    // 全ページ分の有効な入力データを抽出
+    const allLinesData = [];
+    const totalCols = cols * pageCount;
+    for (let c = 0; c < totalCols; c++) {
+      allLinesData.push(columnsData[c] || []);
+    }
+
+    const previewArea = document.getElementById('previewArea');
+    previewArea.innerHTML = ''; // クリア
+
+    // 指定された枚数分ページを生成
+    for (let p = 0; p < pageCount; p++) {
+      const pageEl = document.createElement('div');
+      pageEl.className = 'page';
+      
+      // ヘッダー（名前欄など）の追加
+      pageEl.innerHTML = `
+        <div class="page-header">
+          <div class="text-xs text-gray-400 font-sans tracking-widest no-print mb-1">プレビュー ${p + 1}/${pageCount}</div>
+          <div class="header-content">
+            <div class="flex items-end"><div class="w-8 border-b border-gray-600 mb-1 mr-1"></div><ruby>月<rt>がつ</rt></ruby></div>
+            <div class="flex items-end"><div class="w-8 border-b border-gray-600 mb-1 mr-1"></div><ruby>日<rt>にち</rt></ruby></div>
+            <div class="flex items-end ml-1"><div class="w-10 border-b border-gray-600 mb-1 mr-1"></div><ruby>年<rt>ねん</rt></ruby></div>
+            <div class="flex items-end"><div class="w-10 border-b border-gray-600 mb-1 mr-1"></div><ruby>組<rt>くみ</rt></ruby></div>
+            <div class="flex items-end ml-2"><ruby>名前<rt>なまえ</rt></ruby><div class="w-40 sm:w-48 border-b border-gray-600 mb-1 ml-2"></div></div>
+          </div>
+        </div>
+      `;
+
+      const printArea = document.createElement('div');
+      printArea.className = 'print-area';
+
+      // そのページの列データだけ抽出
+      const pageLinesData = allLinesData.slice(p * cols, (p + 1) * cols);
+
+      // 右列から順番に生成
+      pageLinesData.forEach((colItems) => {
+        const colEl = document.createElement('div');
+        colEl.className = 'masu-col';
+        const len = colItems.length;
+
+        for (let r = 0; r < rows; r++) {
+          const masuCell = document.createElement('div');
+          masuCell.className = 'masu-cell';
+
+          const kanjiBox = document.createElement('div');
+          kanjiBox.className = 'kanji-box';
+
+          const rubyBox = document.createElement('div');
+          rubyBox.className = 'ruby-box';
+
+          // 文字が入力されている列の場合
+          if (len > 0) {
+            const item = colItems[r % len];
+            const cycle = Math.floor(r / len); // 何周目か
+            
+            // スペースの場合は空白マス
+            const isSpace = /^\s*$/.test(item.char) || item.char === '　';
+
+            if (!isSpace) {
+              let isModel = false;
+              let isTrace = false;
+
+              if (cycle === 0) {
+                isModel = true; // 1周目はお手本（黒字）
+              } else if (traceAll || cycle <= traceCount) {
+                isTrace = true; // なぞり書き（グレー字）
+              }
+
+              // 文字の描画
+              if (isModel || isTrace) {
+                const charSpan = document.createElement('span');
+                charSpan.textContent = item.char;
+                
+                let extraClass = '';
+                if (item.char === 'ー') {
+                  extraClass = ' tategaki'; // 縦書き用のまっすぐな伸ばす棒にする
+                } else if (/^[ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ]$/.test(item.char)) {
+                  extraClass = ' small-kana'; // 小さい字を左上に寄せる
+                }
+
+                charSpan.className = `char ${isTrace ? 'trace' : ''}${extraClass}`;
+                kanjiBox.appendChild(charSpan);
+                
+                // お手本の場合のみ、ルビ枠にルビを印字
+                if (isModel && item.ruby) {
+                  const rubyDiv = document.createElement('div');
+                  rubyDiv.textContent = item.ruby;
+                  rubyDiv.className = 'ruby-text-inner';
+                  rubyBox.appendChild(rubyDiv);
+                }
+              }
+            }
+          }
+          
+          masuCell.appendChild(kanjiBox);
+          masuCell.appendChild(rubyBox);
+          colEl.appendChild(masuCell);
+        }
+        printArea.appendChild(colEl);
+      });
+
+      pageEl.appendChild(printArea);
+      previewArea.appendChild(pageEl);
+    }
+  }
+
+  // 起動
+  window.addEventListener('DOMContentLoaded', initApp);
+
+</script>
+</body>
+</html>
